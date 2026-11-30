@@ -26,9 +26,9 @@ case "$*" in
     fi
     printf '%s\n' "$TEST_GH_REPOS"
     ;;
-  "repo archive https://github.com/"*|"repo delete https://github.com/"*)
+  "repo archive https://github.com/"*|"repo unarchive https://github.com/"*|"repo delete https://github.com/"*)
     if [ "$4" != --yes ] ||
-       { [ "$2" = archive ] && [ "$#" != 4 ]; } ||
+       { [ "$2" != delete ] && [ "$#" != 4 ]; } ||
        { [ "$2" = delete ] && { [ "$#" != 5 ] || [ "$5" != --accept-cascading-deletion-of-private-forks ]; }; }; then
       printf '%s\n' 'invalid gh arguments' >&2
       exit 2
@@ -72,34 +72,46 @@ func TestRunSubmitsOnlyConfirmedSelections(t *testing.T) {
 	}{
 		{
 			name:    "mixed actions across pages with duplicate selection",
-			input:   "1,1\n1 3\nY\n",
+			input:   "1,1\n\n1 3\nY\n",
 			actions: "archive https://github.com/alice/archive\ndelete https://github.com/alice/delete\ndelete https://github.com/alice/old\n",
 		},
 		{
 			name:    "delete only including already archived repo",
-			input:   "\n4\nyes\n",
+			input:   "\n\n4\nyes\n",
 			actions: "delete https://github.com/alice/old\n",
 		},
 		{
 			name:    "private repository deletion acknowledges fork cascade",
-			input:   "\n1\ny\n",
+			input:   "\n\n1\ny\n",
 			actions: "delete https://github.com/alice/archive\n",
 		},
 		{
 			name:    "archive only",
-			input:   "2\n\ny\n",
+			input:   "2\n\n\ny\n",
 			actions: "archive https://github.com/alice/delete\n",
 		},
-		{name: "cancel at review", input: "1\n1\nn\n"},
-		{name: "default is cancel", input: "1\n1\n\n"},
-		{name: "EOF at review cancels", input: "1\n1\n"},
-		{name: "unterminated yes cancels", input: "1\n1\nyes"},
-		{name: "no selections", input: "\n\n"},
+		{
+			name:    "unarchive only",
+			input:   "\n1\n\ny\n",
+			actions: "unarchive https://github.com/alice/old\n",
+		},
+		{
+			name:    "all three actions exclude earlier selections",
+			input:   "1\n1\n1\ny\n",
+			actions: "archive https://github.com/alice/archive\nunarchive https://github.com/alice/old\ndelete https://github.com/alice/delete\n",
+		},
+		{name: "cancel at review", input: "1\n1\n1\nn\n"},
+		{name: "default is cancel", input: "1\n1\n1\n\n"},
+		{name: "EOF at review cancels", input: "1\n1\n1\n"},
+		{name: "unterminated yes cancels", input: "1\n1\n1\nyes"},
+		{name: "no selections", input: "\n\n\n"},
 		{name: "invalid archive number", input: "4\n", wantErr: "invalid selection"},
-		{name: "invalid delete number prevents archive", input: "1\n4\n", wantErr: "invalid selection"},
+		{name: "invalid unarchive number", input: "1\n2\n", wantErr: "invalid selection"},
+		{name: "invalid delete number prevents earlier actions", input: "1\n1\n3\n", wantErr: "invalid selection"},
 		{name: "invalid text", input: "all\n", wantErr: "invalid selection"},
 		{name: "EOF at archive", wantErr: "read selection"},
-		{name: "EOF at delete prevents archive", input: "1\n", wantErr: "read selection"},
+		{name: "EOF at unarchive prevents archive", input: "1\n", wantErr: "read selection"},
+		{name: "EOF at delete prevents earlier actions", input: "1\n1\n", wantErr: "read selection"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -122,6 +134,9 @@ func TestRunSubmitsOnlyConfirmedSelections(t *testing.T) {
 			if tt.actions != "" && !strings.Contains(out.String(), "Review before submitting:") {
 				t.Fatal("mutations ran without showing a review")
 			}
+			if strings.Contains(tt.actions, "unarchive ") && !strings.Contains(out.String(), "UNARCHIVE alice/old") {
+				t.Fatal("unarchive ran without showing it in the review")
+			}
 			if strings.Contains(tt.actions, "delete ") && !strings.Contains(out.String(), "including private forks you cannot see") {
 				t.Fatal("deletion ran without disclosing private fork deletion")
 			}
@@ -143,8 +158,13 @@ func TestRunHandlesRepositoryListBeforeMutations(t *testing.T) {
 		{name: "flag as name", repos: `[[{"full_name":"--help"}]]`, wantErr: "invalid repository name"},
 		{
 			name:  "only archived repositories skips archive picker",
-			repos: `[[{"full_name":"alice/old","archived":true}]]`, input: "1\ny\n",
+			repos: `[[{"full_name":"alice/old","archived":true}]]`, input: "\n1\ny\n",
 			actions: "delete https://github.com/alice/old\n",
+		},
+		{
+			name:  "all selected for unarchive skips delete picker",
+			repos: `[[{"full_name":"alice/old","archived":true}]]`, input: "1\ny\n",
+			actions: "unarchive https://github.com/alice/old\n",
 		},
 		{
 			name:  "all selected for archive skips delete picker",
@@ -180,7 +200,7 @@ func TestRunStopsOnGHFailureAndPreservesProgress(t *testing.T) {
 	t.Setenv("TEST_GH_FAIL", "https://github.com/alice/delete")
 	var out bytes.Buffer
 	err := run(context.Background(), config{
-		input: bufio.NewReader(strings.NewReader("1\n1 3\ny\n")), output: &out,
+		input: bufio.NewReader(strings.NewReader("1\n\n1 3\ny\n")), output: &out,
 	})
 	if err == nil || !strings.Contains(err.Error(), "delete_repo") {
 		t.Fatalf("expected gh permission error, got %v", err)
@@ -212,24 +232,26 @@ func TestRunReportsAuthenticationFailureWithoutPrompting(t *testing.T) {
 	}
 }
 
-func TestRunOrdersBothPickersByUpdatedDate(t *testing.T) {
+func TestRunOrdersAllPickersByUpdatedDate(t *testing.T) {
 	installFakeGH(t)
 	t.Setenv("TEST_GH_REPOS", `[
 		[{"full_name":"alice/a-old","updated_at":"2026-01-01T00:00:00Z"},
-		 {"full_name":"alice/tie-b","updated_at":"2026-06-01T00:00:00Z","archived":true}],
+		 {"full_name":"alice/tie-b","updated_at":"2026-06-01T00:00:00Z","archived":true},
+		 {"full_name":"alice/archived-old","updated_at":"2025-01-01T00:00:00Z","archived":true}],
 		[{"full_name":"alice/z-new","updated_at":"2026-11-01T00:00:00Z"},
 		 {"full_name":"alice/tie-a","updated_at":"2026-06-01T00:00:00Z"}]
 	]`)
 	var out bytes.Buffer
 	err := run(context.Background(), config{
-		input: bufio.NewReader(strings.NewReader("\n\n")), output: &out,
+		input: bufio.NewReader(strings.NewReader("\n\n\n")), output: &out,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
 		"  [1] alice/z-new\n  [2] alice/tie-a\n  [3] alice/a-old\n",
-		"  [1] alice/z-new\n  [2] alice/tie-a\n  [3] alice/tie-b (archived)\n  [4] alice/a-old\n",
+		"  [1] alice/tie-b (archived)\n  [2] alice/archived-old (archived)\n",
+		"  [1] alice/z-new\n  [2] alice/tie-a\n  [3] alice/tie-b (archived)\n  [4] alice/a-old\n  [5] alice/archived-old (archived)\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing newest-first picker order %q in:\n%s", want, &out)

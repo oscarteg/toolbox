@@ -73,7 +73,7 @@ Flags:
 
 ## `toolbox repos`
 
-Interactively archive or delete repositories owned by your authenticated
+Interactively archive, unarchive, or delete repositories owned by your authenticated
 GitHub.com account through the `gh` CLI.
 
 ```sh
@@ -86,13 +86,16 @@ Use a current `gh` version supporting
 `--accept-cascading-deletion-of-private-forks` for deletions.
 
 1. Select repositories to archive.
-2. Select repositories to delete from the remaining list.
-3. Review both lists and choose **Submit**. **Cancel** is the default.
+2. Select archived repositories to unarchive.
+3. Select repositories to delete from the remaining list.
+4. Review the selected actions and choose **Submit**. **Cancel** is the default.
 
 SPACE toggles a checkbox, `/` filters, CTRL+A selects or clears all, and ENTER
 continues. Nothing starts selected; leave a list empty to skip that action.
-Already archived repositories appear only in the delete list. Outside a
-terminal, enter repository numbers separated by commas or spaces.
+Lists are sorted by updated date, newest first. Archived repositories can be
+unarchived or deleted. Repositories selected for archiving or unarchiving are
+excluded from the delete list. Outside a terminal, enter repository numbers
+separated by commas or spaces.
 
 Deletion is permanent. Deleting a private repository also deletes its forks,
 including private forks you cannot see; the review warns about this before

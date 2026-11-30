@@ -17,11 +17,11 @@ import (
 )
 
 // Run selects repositories owned by the authenticated GitHub user and submits
-// archive and delete operations only after confirmation.
+// archive, unarchive, and delete operations only after confirmation.
 func Run(args []string) error {
 	flags := flag.NewFlagSet("repos", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage: toolbox repos\n\nSelect your GitHub repositories to archive or delete using gh.\nNothing changes until you review the selection and submit.")
+		fmt.Fprintln(flags.Output(), "Usage: toolbox repos\n\nSelect your GitHub repositories to archive, unarchive, or delete using gh.\nNothing changes until you review the selection and submit.")
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -59,9 +59,11 @@ func run(ctx context.Context, cfg config) error {
 		return nil
 	}
 
-	var active []repository
+	var active, archived []repository
 	for _, repo := range repos {
-		if !repo.Archived {
+		if repo.Archived {
+			archived = append(archived, repo)
+		} else {
 			active = append(active, repo)
 		}
 	}
@@ -69,9 +71,13 @@ func run(ctx context.Context, cfg config) error {
 	if err != nil {
 		return err
 	}
+	unarchive, err := selectRepos(cfg, "Select repositories to unarchive", archived)
+	if err != nil {
+		return err
+	}
 	var remaining []repository
 	for _, repo := range repos {
-		if !slices.Contains(archive, repo.Name) {
+		if !slices.Contains(archive, repo.Name) && !slices.Contains(unarchive, repo.Name) {
 			remaining = append(remaining, repo)
 		}
 	}
@@ -79,7 +85,7 @@ func run(ctx context.Context, cfg config) error {
 	if err != nil {
 		return err
 	}
-	if len(archive)+len(remove) == 0 {
+	if len(archive)+len(unarchive)+len(remove) == 0 {
 		fmt.Fprintln(cfg.output, "Nothing selected; no repositories changed.")
 		return nil
 	}
@@ -88,13 +94,16 @@ func run(ctx context.Context, cfg config) error {
 	for _, name := range archive {
 		fmt.Fprintln(cfg.output, "  ARCHIVE", name)
 	}
+	for _, name := range unarchive {
+		fmt.Fprintln(cfg.output, "  UNARCHIVE", name)
+	}
 	for _, name := range remove {
 		fmt.Fprintln(cfg.output, "  DELETE ", name)
 	}
 	if len(remove) > 0 {
 		fmt.Fprintln(cfg.output, "Deletion is permanent. Deleting a private repository also deletes its forks, including private forks you cannot see.")
 	}
-	ok, err := confirm(cfg, fmt.Sprintf("Submit %d archive(s) and %d deletion(s)?", len(archive), len(remove)))
+	ok, err := confirm(cfg, fmt.Sprintf("Submit %d archive(s), %d unarchive(s), and %d deletion(s)?", len(archive), len(unarchive), len(remove)))
 	if err != nil {
 		return err
 	}
@@ -106,7 +115,7 @@ func run(ctx context.Context, cfg config) error {
 	for _, action := range []struct {
 		verb  string
 		names []string
-	}{{"archive", archive}, {"delete", remove}} {
+	}{{"archive", archive}, {"unarchive", unarchive}, {"delete", remove}} {
 		for _, name := range action.names {
 			fmt.Fprintf(cfg.output, "%s %s...\n", action.verb, name)
 			args := []string{"repo", action.verb, "https://github.com/" + name, "--yes"}

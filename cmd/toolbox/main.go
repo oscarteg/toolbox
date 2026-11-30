@@ -44,7 +44,7 @@ Usage:
 
 Commands:
   changeset   Generate a Changesets file from conventional commits on this branch
-  repos       Select GitHub repositories to archive or delete
+  repos       Select GitHub repositories to archive, unarchive, or delete
 
 Run "toolbox <command> --help" for command flags.
 `)
